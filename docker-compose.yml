@@ -1,0 +1,29 @@
+# Example: the bridge next to a Cove server. Adjust the network so `COVE_URL` reaches your Cove.
+services:
+  bridge:
+    build:
+      context: .
+      args:
+        VERSION: "0.9.1"
+    image: cove-stash-bridge:0.9.1
+    restart: unless-stopped
+    environment:
+      - COVE_URL=${COVE_URL}
+      - COVE_TV_PAT=${COVE_TV_PAT}
+      - COVE_TV_KEY=${COVE_TV_KEY}
+      - BRIDGE_CONFIG=/config/config.yml
+    ports:
+      - "9997:9997"
+    volumes:
+      - ./config:/config:ro            # optional: config.yml (copy config.example.yml)
+      - bridge-cache:/cache            # cached pictures and the marker index; safe to delete
+      # Optional, for sharper marker pictures: your library, read-only, at the SAME path Cove sees it.
+      # - /path/to/your/media:/data:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+
+volumes:
+  bridge-cache:

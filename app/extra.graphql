@@ -1,0 +1,4 @@
+# Client-side directives used by StashAppAndroidTV (Apollo Kotlin). Apollo normally strips them before
+# sending; they are declared here so a query that still carries them validates.
+enum CatchTo { RESULT NULL THROW }
+directive @catch(to: CatchTo, levels: [Int!]) on FIELD

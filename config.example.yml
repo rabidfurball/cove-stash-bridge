@@ -1,0 +1,14 @@
+# Optional settings for the bridge. Everything here has a built-in default (app/config.py).
+
+# Left-hand menu of the TV app
+menu_items: [scenes, images, markers, performers, studios, tags, groups, galleries]
+
+# true: resume position and plays are written to Cove. false: clients leave no trace.
+track_activity: true
+
+# Percent of a video that must play before a play is counted
+minimum_play_percent: 5
+
+# May clients edit a video's metadata and create tags, people, studios and groups?
+# (Ratings and favourites are per-user and always allowed.)
+edit_metadata: true

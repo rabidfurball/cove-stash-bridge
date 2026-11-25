@@ -1,0 +1,11 @@
+query SystemStatus {
+    systemStatus {
+        status
+    }
+}
+
+query JobQueue {
+    jobQueue {
+        ...StashJob
+    }
+}
