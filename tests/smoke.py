@@ -6,64 +6,23 @@
 Prints one line per operation (time, errors, a short summary) and exits 1 if a must-have operation
 fails. The operation documents in tests/operations are copied from StashAppAndroidTV v0.9.1.
 """
-import glob
 import json
 import os
 import re
 import sys
-import time
-import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-DOCS = "\n".join(open(f, encoding="utf-8").read() for f in sorted(glob.glob(os.path.join(HERE, "operations", "*.graphql"))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import Client, secret  # noqa: E402
 
-
-def secret(name: str) -> str:
-    if os.environ.get(name):
-        return os.environ[name]
-    env_file = os.environ.get("BRIDGE_ENV_FILE", ".env")  # optional KEY=value file, e.g. the one docker compose reads
-    try:
-        for line in open(env_file):
-            if line.startswith(name + "="):
-                return line.split("=", 1)[1].strip().strip("'\"")
-    except FileNotFoundError:
-        pass
-    sys.exit(f"{name} is not set (environment variable, or a line in {env_file})")
-
-
-class Client:
-    def __init__(self, base: str, key: str, strip_client_directives: bool = False):
-        self.base, self.key = base.rstrip("/"), key
-        # Apollo removes its client-only @catch directive before sending; a real Stash rejects it.
-        self.docs = re.sub(r"@catch\([^)]*\)", "", DOCS) if strip_client_directives else DOCS
-
-    def run(self, operation: str, variables: dict | None = None):
-        req = urllib.request.Request(
-            self.base + "/graphql",
-            data=json.dumps({"query": self.docs, "operationName": operation, "variables": variables or {}}).encode(),
-            headers={"ApiKey": self.key, "Content-Type": "application/json", "User-Agent": "bridge-smoke"},
-        )
-        started = time.time()
-        try:
-            body = json.load(urllib.request.urlopen(req, timeout=120))
-        except urllib.error.HTTPError as e:
-            body = {"errors": [{"message": f"HTTP {e.code}: {e.read()[:300].decode(errors='replace')}"}]}
-        return body.get("data"), body.get("errors") or [], (time.time() - started) * 1000
-
-    def fetch(self, url: str, headers: dict | None = None, limit: int = 1 << 16):
-        req = urllib.request.Request(url, headers={"ApiKey": self.key, **(headers or {})})
-        started = time.time()
-        try:
-            r = urllib.request.urlopen(req, timeout=60)
-            return r.status, dict(r.headers), r.read(limit), (time.time() - started) * 1000
-        except urllib.error.HTTPError as e:
-            return e.code, dict(e.headers), b"", (time.time() - started) * 1000
 
 
 def main() -> int:
     base = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:9997"
     c = Client(base, secret("COVE_TV_KEY"))
     failed = 0
+    health_open = json.loads(c.fetch(base + "/healthz", {"ApiKey": ""})[2] or b"{}")
+    health_with_key = json.loads(c.fetch(base + "/healthz")[2] or b"{}")
+    print(f"bridge {health_open.get('bridge')}, Cove {(health_with_key.get('cove') or {}).get('version')}")
 
     def op(name, variables=None, must=True, show=lambda d: ""):
         nonlocal failed
@@ -183,6 +142,44 @@ def main() -> int:
     status, _, _, _ = c.fetch(stream.split("?")[0], {"ApiKey": "wrong"})
     print(f"{'ok  ' if status == 401 else 'FAIL'} wrong key refused            {status}")
     failed += status != 401
+
+    def check(label, good, detail=""):
+        nonlocal failed
+        failed += not good
+        print(f"{'ok  ' if good else 'FAIL'} {label:38s} {detail}")
+
+    # ---- marker pictures: cut by the bridge from the video file (larger than Cove's 160x90 tile) ----
+    print("-- markers")
+    data, errors = c.query('{ findSceneMarkers(filter: {per_page: 3, sort: "random_1"}) { count scene_markers { id screenshot scene { id } } } }')
+    found = ((data or {}).get("findSceneMarkers") or {}).get("scene_markers") or []
+    check("library-wide markers", not errors, f"{(data or {}).get('findSceneMarkers', {}).get('count')} markers")
+    for marker in found[:2]:
+        status, hdrs, picture, ms = c.fetch(marker["screenshot"], limit=1 << 20)
+        frames = bool(health_with_key.get("marker_frames"))
+        check("marker picture", status == 200 and (len(picture) > 8000 or not frames),
+              f"{ms:5.0f} ms  {len(picture)} B{'' if frames else ' (small tile: no ffmpeg or media mount)'}")
+
+    # ---- operations other Stash clients use ----
+    print("-- other clients")
+    data, errors = c.query("""query($id: ID!) { latestversion { version } sceneStreams(id: $id) { label }
+        findMovies { count } markerStrings(sort: "count") { title count } sceneMarkerTags(scene_id: $id) { tag { name } }
+        sceneWall { id } markerWall { id } }""", {"id": scene["id"]})
+    check("extra queries answer", not errors and bool(data), (errors or [{}])[0].get("message", "")[:80])
+    if data:
+        check("stream labels include HLS", any(s["label"] == "HLS" for s in data["sceneStreams"]))
+        check("walls", len(data["sceneWall"]) > 0, f"{len(data['sceneWall'])} scenes, {len(data['markerWall'])} markers")
+
+    # ---- things that must be refused or kept quiet ----
+    print("-- guards")
+    for path in (f"/scene/{scene['id']}/hls/..", f"/scene/{scene['id']}/hls/segment/..", f"/scene/{scene['id']}/hls/segment/x%3Fa=1"):
+        status, _, _, _ = c.fetch(base + path)
+        check(f"refused: {path[-22:]}", status == 404, str(status))
+    check("open health page says little", set(health_open) <= {"status", "bridge"}, ",".join(sorted(health_open)))
+    check("health details with the key", "cove" in health_with_key)
+    status, _, text, _ = c.fetch(base + "/livez", {"ApiKey": ""})
+    check("liveness", status == 200)
+    status, _, playlist, _ = c.fetch(f"{base}/scene/{scene['id']}/stream.m3u8?apikey={c.key}", {"ApiKey": ""})
+    check("HLS children carry a URL key", status == 200 and b"apikey=" in playlist, str(status))
 
     print(f"\n{'ALL GOOD' if not failed else str(failed) + ' FAILED'} against {base}")
     return 1 if failed else 0

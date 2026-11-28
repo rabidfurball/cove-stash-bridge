@@ -25,6 +25,8 @@ import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from common import secret  # noqa: E402
 APP = os.path.join(os.path.dirname(HERE), "app")
 BASELINE = os.path.join(HERE, "cove-api-baseline.json")
 METHODS = ("get", "post", "put", "patch", "delete")
@@ -34,19 +36,6 @@ NOT_ENDPOINTS = {"/api/stream/video/{}/hls/"}
 # Paths the source builds from parts (f"/api/{kind}s/find", _by_ids(cove, "/api/groups", ...)).
 BUILT_FROM_PARTS = [("POST", f"/api/{kind}/find") for kind in ("videos", "performers", "studios", "tags", "groups", "galleries", "images")] \
     + [("GET", f"/api/{kind}/{{}}") for kind in ("performers", "studios", "groups")]
-
-
-def secret(name: str) -> str:
-    if os.environ.get(name):
-        return os.environ[name]
-    env_file = os.environ.get("BRIDGE_ENV_FILE", ".env")  # optional KEY=value file, e.g. the one docker compose reads
-    try:
-        for line in open(env_file):
-            if line.startswith(name + "="):
-                return line.split("=", 1)[1].strip().strip("'\"")
-    except FileNotFoundError:
-        pass
-    sys.exit(f"{name} is not set (environment variable, or a line in {env_file})")
 
 
 def normal(path: str) -> str:

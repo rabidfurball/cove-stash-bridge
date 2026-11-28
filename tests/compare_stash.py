@@ -12,7 +12,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from smoke import Client, secret  # noqa: E402
+from common import Client, secret  # noqa: E402
 
 # Values expected to differ (ids, URLs, bridge-supplied constants, things not built yet).
 IGNORE = {"id", "paths", "sceneStreams", "image_path", "front_image_path", "back_image_path", "created_at",
