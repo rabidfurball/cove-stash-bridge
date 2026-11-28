@@ -111,6 +111,16 @@ class Cove:
 
     # ---- shared lookups ------------------------------------------------------------------
 
+    async def video(self, video_id: int) -> dict | None:
+        """One video record. A page of the app asks for the same video several times within seconds (scene page,
+        its markers, its streams, the player's duration), and each question costs Cove a token check."""
+        return await self.cached(f"video:{video_id}", 20, lambda: self.get_or_none(f"/api/videos/{video_id}"))
+
+    def forget(self, *keys: str) -> None:
+        """Drop cached answers after a write, so the next read shows the change."""
+        for key in keys:
+            self._cache.pop(key, None)
+
     async def tags_by_id(self) -> dict[int, dict]:
         """Every tag with its counts, keyed by id (Cove video lists carry tag ids only)."""
 

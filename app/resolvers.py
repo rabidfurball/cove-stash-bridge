@@ -97,8 +97,8 @@ async def _by_ids(cove: Cove, path: str, ids) -> list[dict]:
     slots = asyncio.Semaphore(8)
 
     async def one(i):
-        async with slots:
-            return await cove.get_or_none(f"{path}/{i}")
+        async with slots:  # the same few performers / studios / groups are asked for on page after page
+            return await cove.cached(f"{path}/{i}", 60, lambda: cove.get_or_none(f"{path}/{i}"))
 
     found = await asyncio.gather(*(one(i) for i in wanted))
     return [f for f in found if f]
@@ -113,6 +113,20 @@ def _limited(values: list, what: str, limit: int = MAX_LIST) -> list:
     if len(values) > limit:
         raise filters.Unsupported(f"more than {limit} {what} in one request")
     return values
+
+
+async def _search(ctx, info, kind: str, object_filter, find, to_stash, ids=None, extra: dict | None = None) -> dict:
+    """The common part of every list query: Stash filter -> Cove search -> {"count", kind: [items]}.
+    `to_stash` maps one Cove item; `extra` is AND-ed onto the Cove filter."""
+    cove: Cove = ctx["cove"]
+    count_only = kind not in selected(info)
+    object_filter, sentinel = saved_filters.take_sentinel(kind, object_filter)
+    body = filters.query(kind, object_filter, find, ids, count_only)
+    await _apply_saved(cove, kind, sentinel, body, find)
+    if extra:
+        _and_filter(body, extra)
+    res = await cove.post(f"/api/{kind}/find", body)
+    return {"count": max(0, res.get("totalCount") or 0), kind: [to_stash(item) for item in res.get("items") or []]}
 
 
 def _page(items: list, find: dict | None) -> list:
@@ -317,7 +331,7 @@ async def _load_scene(ctx, id):
     scene_id = _int_id(id)
     if scene_id is None:
         return None
-    v = await cove.get_or_none(f"/api/videos/{scene_id}")
+    v = await cove.video(scene_id)
     if v is None:
         return None
 
@@ -350,6 +364,7 @@ async def find_performers(ctx, info, performer_filter=None, filter=None, perform
         items = await _by_ids(cove, "/api/performers", wanted)
         return {"count": len(items), "performers": [mapping.performer(p, ctx["urls"]) for p in items]}
     count_only = "performers" not in selected(info)
+    asked = performer_filter
     performer_filter, sentinel = saved_filters.take_sentinel("performers", performer_filter)
     together = (performer_filter or {}).get("performers") or {}
     if set(performer_filter or {}) == {"performers"} and len(together.get("value") or []) == 1 and not sentinel:
@@ -360,13 +375,7 @@ async def find_performers(ctx, info, performer_filter=None, filter=None, perform
                              direction=find.get("direction"), seed=find.get("seed"), q=find.get("q"))
         shown = [] if count_only else res.get("items") or []
         return {"count": max(0, res.get("totalCount") or 0), "performers": [mapping.performer(p, ctx["urls"]) for p in shown]}
-    body = filters.query("performers", performer_filter, filter, None, count_only)
-    await _apply_saved(cove, "performers", sentinel, body, filter)
-    res = await cove.post("/api/performers/find", body)
-    return {
-        "count": max(0, res.get("totalCount") or 0),
-        "performers": [mapping.performer(p, ctx["urls"]) for p in res.get("items") or []],
-    }
+    return await _search(ctx, info, "performers", asked, filter, lambda p: mapping.performer(p, ctx["urls"]))
 
 
 @query.field("findPerformer")
@@ -416,15 +425,7 @@ async def find_studios(ctx, info, studio_filter=None, filter=None, ids=None):
         items = await (_by_ids(cove, "/api/studios", ids) if ids else _studios_of_scenes(cove, scenes_filter))
         shown = items if ids else _page(items, filter)
         return {"count": len(items), "studios": [mapping.studio(s, urls) for s in shown]}
-    count_only = "studios" not in selected(info)
-    studio_filter, sentinel = saved_filters.take_sentinel("studios", studio_filter)
-    body = filters.query("studios", studio_filter, filter, None, count_only)
-    await _apply_saved(cove, "studios", sentinel, body, filter)
-    res = await cove.post("/api/studios/find", body)
-    return {
-        "count": max(0, res.get("totalCount") or 0),
-        "studios": [mapping.studio(s, urls) for s in res.get("items") or []],
-    }
+    return await _search(ctx, info, "studios", studio_filter, filter, lambda s: mapping.studio(s, urls))
 
 
 @query.field("findStudio")
@@ -451,12 +452,7 @@ async def find_tags(ctx, info, tag_filter=None, filter=None, ids=None):
         tags = await cove.tags_by_id()
         found = mapping.tags_from_ids([i for i in (_int_id(x) for x in ids) if i is not None], tags, urls)
         return {"count": len(found), "tags": found}
-    count_only = "tags" not in selected(info)
-    tag_filter, sentinel = saved_filters.take_sentinel("tags", tag_filter)
-    body = filters.query("tags", tag_filter, filter, None, count_only)
-    await _apply_saved(cove, "tags", sentinel, body, filter)
-    res = await cove.post("/api/tags/find", body)
-    return {"count": max(0, res.get("totalCount") or 0), "tags": [mapping.tag(t, urls) for t in res.get("items") or []]}
+    return await _search(ctx, info, "tags", tag_filter, filter, lambda t: mapping.tag(t, urls))
 
 
 @query.field("findTag")
@@ -485,14 +481,8 @@ async def find_groups(ctx, info, group_filter=None, filter=None, ids=None):
     if ids:
         items = await _by_ids(cove, "/api/groups", ids)
         return {"count": len(items), "groups": [mapping.group(g, urls) for g in items]}
-    count_only = "groups" not in selected(info)
-    group_filter, sentinel = saved_filters.take_sentinel("groups", group_filter)
-    body = filters.query("groups", group_filter, filter, None, count_only)
-    await _apply_saved(cove, "groups", sentinel, body, filter)
-    if not ctx["cfg"]["show_dynamic_groups"]:
-        _and_filter(body, {"kindCriterion": {"value": "static", "modifier": "equals"}})
-    res = await cove.post("/api/groups/find", body)
-    return {"count": max(0, res.get("totalCount") or 0), "groups": [mapping.group(g, urls) for g in res.get("items") or []]}
+    static_only = None if ctx["cfg"]["show_dynamic_groups"] else {"kindCriterion": {"value": "static", "modifier": "equals"}}
+    return await _search(ctx, info, "groups", group_filter, filter, lambda g: mapping.group(g, urls), extra=static_only)
 
 
 @query.field("findGroup")
@@ -509,16 +499,7 @@ async def find_group(ctx, info, id):
 @query.field("findGalleries")
 @resolver
 async def find_galleries(ctx, info, gallery_filter=None, filter=None, ids=None):
-    cove: Cove = ctx["cove"]
-    count_only = "galleries" not in selected(info)
-    gallery_filter, sentinel = saved_filters.take_sentinel("galleries", gallery_filter)
-    body = filters.query("galleries", gallery_filter, filter, ids, count_only)
-    await _apply_saved(cove, "galleries", sentinel, body, filter)
-    res = await cove.post("/api/galleries/find", body)
-    return {
-        "count": max(0, res.get("totalCount") or 0),
-        "galleries": [mapping.gallery(g, ctx["urls"]) for g in res.get("items") or []],
-    }
+    return await _search(ctx, info, "galleries", gallery_filter, filter, lambda g: mapping.gallery(g, ctx["urls"]), ids=ids)
 
 
 @query.field("findGallery")
@@ -534,7 +515,7 @@ async def find_gallery(ctx, info, id):
 
 async def _scene_with_markers(ctx, video_id: int) -> tuple[dict | None, list[dict]]:
     cove: Cove = ctx["cove"]
-    v = await cove.get_or_none(f"/api/videos/{video_id}")
+    v = await cove.video(video_id)
     if v is None:
         return None, []
     eng, tags, rows = await asyncio.gather(
@@ -755,6 +736,7 @@ async def _engage(ctx, host: str, input: dict, allowed: tuple[str, ...]) -> int:
     other = sorted(k for k, v in input.items() if k not in ("id", "clientMutationId", *allowed) and v is not None)
     if other:
         raise filters.Unsupported(f"changing {', '.join(other)} from the TV")
+    cove.forget(f"/api/{host}s/{entity_id}")
     if "favorite" in allowed and input.get("favorite") is not None:
         await cove.send("PUT", f"/api/engagement/{host}/{entity_id}/favorite", {"isFavorite": bool(input["favorite"])})
     if "rating100" in allowed and "rating100" in input:
@@ -848,7 +830,7 @@ def _video_id(value) -> int:
 
 async def _duration(cove: Cove, video_id: int) -> float:
     async def load() -> float:
-        v = await cove.get_or_none(f"/api/videos/{video_id}") or {}
+        v = await cove.video(video_id) or {}
         files = v.get("files") or []
         primary = next((f for f in files if f.get("id") == v.get("primaryFileId")), files[0] if files else {})
         return float(primary.get("duration") or 0)
@@ -882,44 +864,34 @@ async def scene_save_activity(ctx, info, id, resume_time=None, playDuration=None
     return True
 
 
-@mutation.field("sceneAddPlay")
-@resolver
-async def scene_add_play(ctx, info, id, times=None):
-    cove: Cove = ctx["cove"]
-    video_id = _video_id(id)
-    for _ in range(max(1, len(_limited(times or [], "times", MAX_TIMES)))):  # Cove stamps "now"; the app sends no times of its own
-        await cove.send("POST", f"/api/videos/{video_id}/play")
-    return await _history(cove, video_id, "playCount", "playHistory")
+def _counter_mutation(name: str, method: str, what: str, count_key: str, history_key: str | None) -> None:
+    """Registers one play / like counter mutation. Stash's O-counter is Cove's like count. Cove stamps "now"
+    itself, so a `times` list only says how many. With `history_key` the answer is Stash's {count, history};
+    without it (the older single-step mutations) it is the new count."""
+
+    async def change(ctx, info, id, times=None):
+        cove: Cove = ctx["cove"]
+        video_id = _video_id(id)
+        for _ in range(max(1, len(_limited(times or [], "times", MAX_TIMES)))):
+            await cove.send(method, f"/api/videos/{video_id}/{what}")
+        if history_key:
+            return await _history(cove, video_id, count_key, history_key)
+        return int((await cove.get_or_none(f"/api/engagement/video/{video_id}") or {}).get(count_key) or 0)
+
+    mutation.field(name)(resolver(change))
 
 
-@mutation.field("sceneDeletePlay")
-@resolver
-async def scene_delete_play(ctx, info, id, times=None):
-    cove: Cove = ctx["cove"]
-    video_id = _video_id(id)
-    for _ in range(max(1, len(_limited(times or [], "times", MAX_TIMES)))):
-        await cove.send("DELETE", f"/api/videos/{video_id}/play")
-    return await _history(cove, video_id, "playCount", "playHistory")
-
-
-@mutation.field("sceneAddO")
-@resolver
-async def scene_add_o(ctx, info, id, times=None):
-    cove: Cove = ctx["cove"]
-    video_id = _video_id(id)
-    for _ in range(max(1, len(_limited(times or [], "times", MAX_TIMES)))):  # Stash's O-counter is Cove's like count
-        await cove.send("POST", f"/api/videos/{video_id}/like")
-    return await _history(cove, video_id, "likeCount", "likeHistory")
-
-
-@mutation.field("sceneDeleteO")
-@resolver
-async def scene_delete_o(ctx, info, id, times=None):
-    cove: Cove = ctx["cove"]
-    video_id = _video_id(id)
-    for _ in range(max(1, len(_limited(times or [], "times", MAX_TIMES)))):
-        await cove.send("DELETE", f"/api/videos/{video_id}/like")
-    return await _history(cove, video_id, "likeCount", "likeHistory")
+for _args in (
+    ("sceneAddPlay", "POST", "play", "playCount", "playHistory"),
+    ("sceneDeletePlay", "DELETE", "play", "playCount", "playHistory"),
+    ("sceneAddO", "POST", "like", "likeCount", "likeHistory"),
+    ("sceneDeleteO", "DELETE", "like", "likeCount", "likeHistory"),
+    ("sceneIncrementO", "POST", "like", "likeCount", None),
+    ("sceneDecrementO", "DELETE", "like", "likeCount", None),
+    ("sceneIncrementPlayCount", "POST", "play", "playCount", None),
+    ("sceneResetPlayCount", "POST", "play/reset", "playCount", None),
+):
+    _counter_mutation(*_args)
 
 
 @mutation.field("sceneResetO")
@@ -994,6 +966,7 @@ async def scene_update(ctx, info, input):
         body = await _scene_edit_body(cove, video_id, edits)
         if body:
             await cove.send("PUT", f"/api/videos/{video_id}", body)
+            cove.forget(f"video:{video_id}", f"duration:{video_id}")
     if "rating100" in input:
         if input["rating100"] is None:
             await cove.send("DELETE", f"/api/videos/{video_id}/rating", aspect="overall")
@@ -1299,7 +1272,7 @@ async def find_scenes_by_path_regex(ctx, info, filter=None):
 @query.field("sceneStreams")
 @resolver
 async def scene_streams(ctx, info, id=None):
-    v = await ctx["cove"].get_or_none(f"/api/videos/{_video_id(id)}")
+    v = await ctx["cove"].video(_video_id(id))
     return ctx["urls"].scene_streams(v) if v else []
 
 
@@ -1342,38 +1315,6 @@ async def scene_marker_tags(ctx, info, scene_id):
 async def latest_version(ctx, info):
     # There is no newer Stash to offer: the bridge always reports the version it emulates.
     return {"version": config.STASH_VERSION, "shorthash": "", "release_date": "", "url": ""}
-
-
-async def _counter(cove: Cove, video_id: int, key: str) -> int:
-    return int((await cove.get_or_none(f"/api/engagement/video/{video_id}") or {}).get(key) or 0)
-
-
-@mutation.field("sceneIncrementO")
-@resolver
-async def scene_increment_o(ctx, info, id):
-    await ctx["cove"].send("POST", f"/api/videos/{_video_id(id)}/like")
-    return await _counter(ctx["cove"], _video_id(id), "likeCount")
-
-
-@mutation.field("sceneDecrementO")
-@resolver
-async def scene_decrement_o(ctx, info, id):
-    await ctx["cove"].send("DELETE", f"/api/videos/{_video_id(id)}/like")
-    return await _counter(ctx["cove"], _video_id(id), "likeCount")
-
-
-@mutation.field("sceneIncrementPlayCount")
-@resolver
-async def scene_increment_play_count(ctx, info, id):
-    await ctx["cove"].send("POST", f"/api/videos/{_video_id(id)}/play")
-    return await _counter(ctx["cove"], _video_id(id), "playCount")
-
-
-@mutation.field("sceneResetPlayCount")
-@resolver
-async def scene_reset_play_count(ctx, info, id):
-    await ctx["cove"].send("POST", f"/api/videos/{_video_id(id)}/play/reset")
-    return await _counter(ctx["cove"], _video_id(id), "playCount")
 
 
 @mutation.field("sceneResetActivity")

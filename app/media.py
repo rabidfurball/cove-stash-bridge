@@ -410,7 +410,7 @@ async def locate(basename: str, size) -> str | None:
 
 async def _video_path(cove: Cove, video_id: int) -> str | None:
     async def load():
-        v = await cove.get_or_none(f"/api/videos/{video_id}") or {}
+        v = await cove.video(video_id) or {}
         files = sorted(v.get("files") or [], key=lambda f: 0 if f.get("id") == v.get("primaryFileId") else 1)
         return (files[0].get("path"), files[0].get("basename"), files[0].get("size")) if files else None
 
