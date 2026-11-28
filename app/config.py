@@ -41,6 +41,10 @@ DEFAULTS: dict = {
         # A Cove saved filter can be a row too: {"__typename": "SavedFilter", "savedFilterId": "<its id>"}.
         _saved("cove-continue"),
         _saved("cove-recommended"),
+        # More rows the bridge offers (see findSavedFilters for the full list on your Cove):
+        #   cove-group-<name>   a Cove dynamic group, e.g. cove-group-watch-history, cove-group-save-for-later
+        #   cove-rec-<name>     one Cove recommender, e.g. cove-rec-niche, cove-rec-affinity
+        _saved("cove-group-watch-history"),
         _row("recently_added_objects", "Studios", "STUDIOS", "created_at"),
         _row("recently_released_objects", "Groups", "GROUPS", "date"),
         _row("recently_added_objects", "Performers", "PERFORMERS", "created_at"),
@@ -63,6 +67,11 @@ DEFAULTS: dict = {
     "default_filters": {},
     # Cove groups of kind "dynamic" (Continue Watching, ...) are hidden by default.
     "show_dynamic_groups": False,
+    # Search by description (needs Cove's AI visual extension). A search starting with this text asks for it
+    # outright ("~a beach at sunset"); "" switches that off.
+    "visual_search_prefix": "~",
+    # A plain search that finds nothing by text is answered by description instead.
+    "visual_search_fallback": True,
 }
 
 

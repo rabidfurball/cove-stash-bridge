@@ -169,6 +169,19 @@ def main() -> int:
         check("stream labels include HLS", any(s["label"] == "HLS" for s in data["sceneStreams"]))
         check("walls", len(data["sceneWall"]) > 0, f"{len(data['sceneWall'])} scenes, {len(data['markerWall'])} markers")
 
+    # ---- Cove-only extras: rows from Cove's groups and recommenders, search by description ----
+    print("-- Cove extras")
+    data, errors = c.query("{ findSavedFilters(mode: SCENES) { id name object_filter } }")
+    rows = {f["id"]: f for f in (data or {}).get("findSavedFilters") or [] if str(f["id"]).startswith("cove-")}
+    check("bridge rows", not errors and "cove-continue" in rows, ", ".join(sorted(rows)))
+    for row_id in [r for r in rows if r.startswith(("cove-group-", "cove-rec-"))][:6]:
+        data, errors = c.query("query($f: SceneFilterType) { findScenes(scene_filter: $f, filter: {per_page: 3}) { count scenes { id } } }",
+                               {"f": rows[row_id]["object_filter"]})
+        check(f"row {row_id[:32]}", not errors, f"{((data or {}).get('findScenes') or {}).get('count')} videos")
+    data, errors = c.query('{ findScenes(filter: {q: "~people outdoors", per_page: 3}) { count scenes { id title } } }')
+    found = ((data or {}).get("findScenes") or {}).get("count") or 0
+    check("search by description", not errors, f"{found} videos" + ("" if found else " (no AI visual extension, or no match)"))
+
     # ---- things that must be refused or kept quiet ----
     print("-- guards")
     for path in (f"/scene/{scene['id']}/hls/..", f"/scene/{scene['id']}/hls/segment/..", f"/scene/{scene['id']}/hls/segment/x%3Fa=1"):

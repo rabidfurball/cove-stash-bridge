@@ -223,10 +223,19 @@ async def find_scenes(ctx, info, scene_filter=None, scene_ids=None, ids=None, fi
         videos = await _similar_videos(cove, similar_to, (filter or {}).get("per_page") or 25)
         if videos:
             return {"count": len(videos), "duration": 0.0, "filesize": 0.0, "scenes": await _scenes(ctx, videos)}
+    # Search by description (Cove's AI visual extension): "~a beach at sunset" asks for it outright; a plain
+    # search that finds nothing by text falls back to it. Only for a bare search, not inside another filter.
+    text = str((filter or {}).get("q") or "").strip()
+    bare = bool(text) and not scene_filter and not sentinel and not (ids or scene_ids)
+    prefix = ctx["cfg"].get("visual_search_prefix") or ""
+    if bare and prefix and text.startswith(prefix):
+        return await _visual_search(ctx, text[len(prefix):].strip(), filter, count_only)
     body = filters.query("scenes", scene_filter, filter, ids or scene_ids, count_only)
     await _apply_saved(cove, "scenes", sentinel, body, filter)
     res = await cove.post("/api/videos/find", body)
     out = {"count": max(0, res.get("totalCount") or 0), "duration": res.get("aggregateDuration") or 0.0, "filesize": 0.0}
+    if bare and out["count"] == 0 and ctx["cfg"].get("visual_search_fallback", True):
+        return await _visual_search(ctx, text, filter, count_only)
     if count_only:
         return {**out, "scenes": []}
     items = res.get("items") or []
@@ -256,12 +265,41 @@ async def _apply_saved(cove: Cove, kind: str, sentinel: str | None, body: dict, 
 
 
 async def _similar_videos(cove: Cove, video_id: int, limit: int) -> list[dict]:
-    """Cove's visually similar videos for the scene page's suggestions row ([] when Cove has none)."""
-    try:
-        res = await cove.get_or_none(f"/api/ext/ai-visual/videos/{video_id}/similar-videos", perPage=limit)
-    except CoveError:
-        return []
-    return [i["video"] for i in (res or {}).get("items") or [] if i.get("video")]
+    """Cove's similar videos for the scene page's suggestions row: by picture, or by sound where a video has
+    no picture embeddings ([] when Cove has neither)."""
+    for extension in ("ai-visual", "ai-audio"):
+        try:
+            res = await cove.get_or_none(f"/api/ext/{extension}/videos/{video_id}/similar-videos", perPage=limit)
+        except CoveError:
+            continue
+        found = [i.get("video") or i for i in (res or {}).get("items") or [] if i.get("video") or i.get("files")]
+        if found:
+            return found
+    return []
+
+
+async def _visual_search(ctx, text: str, find: dict | None, count_only: bool) -> dict:
+    """Videos that look like a description ("two people at a table"), best match first. The sort a client asks
+    for is ignored: the order is the ranking. {"count": 0} when Cove has no such extension or no match."""
+    cove: Cove = ctx["cove"]
+    empty = {"count": 0, "duration": 0.0, "filesize": 0.0, "scenes": []}
+    if not text:
+        return empty
+    wanted = filters.find_filter(find, "scenes", count_only)
+    page, per_page = wanted["page"], max(1, min(wanted["perPage"] or 1, 100))
+
+    async def load():
+        try:
+            return await cove.post("/api/ext/ai-visual/videos/search", {"findFilter": {"q": text, "page": page, "perPage": per_page}})
+        except CoveError as e:
+            log.info("search by description unavailable: %s", e)
+            return {}
+
+    res = await cove.cached(f"visual-search:{text[:200]}:{page}:{per_page}", 120, load)
+    out = {**empty, "count": max(0, res.get("totalCount") or 0)}
+    if not count_only:
+        out["scenes"] = await _scenes(ctx, res.get("items") or [])
+    return out
 
 
 async def _feed_ids(cove: Cove, recommender: str) -> list[int]:
@@ -286,7 +324,46 @@ async def _feed_ids(cove: Cove, recommender: str) -> list[int]:
 
     if not re.fullmatch(r"[\w.-]{1,80}", recommender):
         return []
+    group = re.fullmatch(r"group-(\d+)", recommender)
+    if group:  # a Cove group in its own order (dynamic groups: Watch History, Save for Later, ...)
+        async def items() -> list[int]:
+            listed = await cove.get_or_none(f"/api/groups/{group.group(1)}/items") or []
+            return list(dict.fromkeys(int(i["hostId"]) for i in listed if i.get("hostType") == "video" and i.get("hostId")))
+
+        return await cove.cached(f"feed:{recommender}", 60, items)
     return await cove.cached(f"feed:{recommender}", 600, load)
+
+
+def _feed_row(row_id: str, name: str, feed: str) -> dict:
+    return {"id": row_id, "mode": "SCENES", "name": name, "ui_options": {},
+            "find_filter": {"q": None, "page": 1, "per_page": 40, "sort": saved_filters.RANK_SORT, "direction": "ASC"},
+            "object_filter": {"url": {"modifier": "EQUALS", "value": saved_filters.FEED_PREFIX + feed}}}
+
+
+async def _virtual_rows(cove: Cove) -> dict[str, dict]:
+    """Rows that exist only in the bridge: the fixed ones, one per Cove recommender, one per Cove dynamic group.
+    Ids are made from names, so a home row set in config.yml keeps working when Cove's ids change."""
+
+    async def load() -> dict[str, dict]:
+        rows = dict(saved_filters.VIRTUAL)
+        try:
+            for r in await cove.get_or_none("/api/ext/recommendations/recommenders") or []:
+                if "video" in (r.get("targetEntityTypes") or []):
+                    tail = str(r["id"]).rsplit(".", 1)[-1]
+                    rows[f"cove-rec-{tail}"] = _feed_row(f"cove-rec-{tail}", f"Recommended: {r.get('displayName') or tail}", str(r["id"]))
+            res = await cove.post("/api/groups/find", {"findFilter": {"page": 1, "perPage": 100},
+                                                       "objectFilter": {"kindCriterion": {"value": "dynamic", "modifier": "equals"}}})
+            for g in res.get("items") or []:
+                slug = re.sub(r"[^a-z0-9]+", "-", str(g.get("name") or "").lower()).strip("-")
+                # the bridge's own "Continue watching" row covers that one; a group without videos would be an empty row
+                if slug and slug != "continue-watching" and (g.get("videoCount") or slug in ("watch-history", "save-for-later")):
+                    rows[f"cove-group-{slug}"] = _feed_row(f"cove-group-{slug}", g["name"], f"group-{g['id']}")
+        except CoveError as e:
+            log.info("Cove-only rows: %s", e)
+        return rows
+
+    return await cove.cached("virtual-rows", 300, load, stale_ok=True)
+
 
 
 async def _feed_scenes(ctx, recommender: str, scene_filter: dict, find: dict | None, count_only: bool) -> dict:
@@ -797,7 +874,7 @@ async def find_saved_filters(ctx, info, mode=None):
     cove: Cove = ctx["cove"]
     modes = [mode] if mode else list(saved_filters.MODES)
     labels = await _tag_labels(cove)
-    out = [v for v in saved_filters.VIRTUAL.values() if v["mode"] in modes]
+    out = [v for v in (await _virtual_rows(cove)).values() if v["mode"] in modes]
     for stash_mode in modes:
         if stash_mode not in saved_filters.MODES:
             continue
@@ -811,8 +888,9 @@ async def find_saved_filters(ctx, info, mode=None):
 @resolver
 async def find_saved_filter(ctx, info, id):
     cove: Cove = ctx["cove"]
-    if str(id) in saved_filters.VIRTUAL:
-        return saved_filters.VIRTUAL[str(id)]
+    if str(id).startswith("cove-"):
+        # a row named in config.yml that this Cove does not have (no such group or recommender): an empty row
+        return (await _virtual_rows(cove)).get(str(id)) or _feed_row(str(id), str(id)[5:].replace("-", " ").title(), "none")
     filter_id = _int_id(id)
     stored = await cove.get_or_none(f"/api/savedfilters/{filter_id}") if filter_id is not None else None
     return saved_filters.to_stash(stored, await _tag_labels(cove)) if stored else None
@@ -1059,7 +1137,7 @@ async def save_filter(ctx, info, input):
     mode, name = input.get("mode"), (input.get("name") or "").strip()
     if not name:
         raise GraphQLError("A saved filter needs a name")
-    if str(input.get("id") or "") in saved_filters.VIRTUAL:
+    if str(input.get("id") or "").startswith("cove-"):
         raise filters.Unsupported("overwriting a row the bridge provides; save it under another name")
     kind = saved_filters.MODES.get(mode, (None, None))[1]
     carrier = (input.get("object_filter") or {}).get(saved_filters.CARRIER.get(kind or ""), {}) if kind else {}

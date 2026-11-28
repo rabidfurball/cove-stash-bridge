@@ -32,12 +32,13 @@ BASELINE = os.path.join(HERE, "cove-api-baseline.json")
 METHODS = ("get", "post", "put", "patch", "delete")
 DEPTH = 3  # how far into nested objects fields are compared
 # Path pieces in the source that are prefixes or bases of other paths, not endpoints of their own.
-NOT_ENDPOINTS = {"/api/stream/video/{}/hls/", "/api/videos/{}/{}", "/api/{}/find", "/api/{}s/{}"}
+NOT_ENDPOINTS = {"/api/stream/video/{}/hls/", "/api/videos/{}/{}", "/api/{}/find", "/api/{}s/{}", "/api/ext/{}/videos/{}/similar-videos"}
 # Paths the source builds from parts (f"/api/{kind}s/find", _by_ids(cove, "/api/groups", ...)).
 BUILT_FROM_PARTS = [("POST", f"/api/{kind}/find") for kind in ("videos", "performers", "studios", "tags", "groups", "galleries", "images")] \
     + [("GET", f"/api/{kind}/{{}}") for kind in ("performers", "studios", "groups")] \
     + [(method, f"/api/videos/{{}}/{what}") for method, what in (("POST", "play"), ("DELETE", "play"), ("POST", "like"),
-                                                                 ("DELETE", "like"), ("POST", "play/reset"))]
+                                                                 ("DELETE", "like"), ("POST", "play/reset"))] \
+    + [("GET", f"/api/ext/{ext}/videos/{{}}/similar-videos") for ext in ("ai-visual", "ai-audio")]
 
 
 def normal(path: str) -> str:

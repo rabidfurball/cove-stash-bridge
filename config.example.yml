@@ -12,3 +12,7 @@ minimum_play_percent: 5
 # May clients edit a video's metadata and create tags, people, studios and groups?
 # (Ratings and favourites are per-user and always allowed.)
 edit_metadata: true
+
+# Search by description (needs Cove's AI visual extension)
+visual_search_prefix: "~"       # "~a beach at sunset" searches by what videos show; "" switches this off
+visual_search_fallback: true    # a plain search that finds nothing by text is answered by description

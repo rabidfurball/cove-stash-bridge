@@ -105,6 +105,14 @@
     "resumeTime": "number:double"
    }
   },
+  "GET /api/ext/ai-audio/videos/{}/similar-videos": {
+   "params": {
+    "page": "integer:int32",
+    "perPage": "integer:int32"
+   },
+   "request": {},
+   "response": {}
+  },
   "GET /api/ext/ai-visual/videos/{}/similar-videos": {
    "params": {
     "page": "integer:int32",
@@ -428,6 +436,35 @@
    },
    "request": {},
    "response": {}
+  },
+  "GET /api/groups/{}/items": {
+   "params": {},
+   "request": {},
+   "response": {
+    "[]": "object",
+    "[].childGroupId": "integer:int32",
+    "[].childGroupName": "string",
+    "[].createdAt": "string",
+    "[].endSec": "number:double",
+    "[].groupId": "integer:int32",
+    "[].hostId": "integer:int32",
+    "[].hostType": "string",
+    "[].id": "integer:int32",
+    "[].imageId": "integer:int32",
+    "[].imageTitle": "string",
+    "[].kind": "enum",
+    "[].notes": "string",
+    "[].orderIndex": "integer:int32",
+    "[].snapshotAt": "string",
+    "[].sourceProfileId": "integer:int32",
+    "[].sourceQueryJson": "string",
+    "[].sourceSpanKey": "string",
+    "[].startSec": "number:double",
+    "[].title": "string",
+    "[].updatedAt": "string",
+    "[].videoId": "integer:int32",
+    "[].videoTitle": "string"
+   }
   },
   "GET /api/images/{}": {
    "params": {},
@@ -1599,6 +1636,11 @@
     "[].rating": "integer:int32",
     "[].resumeTime": "number:double"
    }
+  },
+  "POST /api/ext/ai-visual/videos/search": {
+   "params": {},
+   "request": {},
+   "response": {}
   },
   "POST /api/galleries/find": {
    "params": {},

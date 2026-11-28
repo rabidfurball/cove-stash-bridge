@@ -30,8 +30,25 @@ It is an independent project, not affiliated with Cove or Stash.
 | Play tracking | resume position, play count, like counter (Stash's `o_counter`), star ratings, favourites; written to Cove for the user the token belongs to |
 | Markers | Cove's AI segments merged into chapter-like markers, browsable across the library; markers made by hand can be created, changed and deleted |
 | Saved filters | Cove's saved filters appear in the app; filters can be saved from the app |
-| Cove-only extras | "Continue watching" and "Recommended" rows, "more like this" on a video's page |
+| Cove-only extras | rows for "Continue watching", Cove's recommendations (one combined, or one per recommender) and Cove's dynamic groups such as Watch History; "more like this" on a video's page (by picture, else by sound); search by description (see below) |
 | Editing | a video's title, details, date, studio, people, groups and tags; creating tags, people, studios and groups (can be switched off) |
+
+### Search by description
+
+With Cove's AI visual extension, the search box of a client can find videos by what they show:
+
+- `~a beach at sunset` (a search starting with `~`) asks for it outright;
+- a plain search that finds nothing by title or text falls back to it automatically.
+
+Results come best match first; the sort order chosen in the client is ignored for these. Both behaviours can be
+changed in `config.yml` (`visual_search_prefix`, `visual_search_fallback`).
+
+### Home rows from Cove
+
+Every Cove recommender and every Cove dynamic group is offered as a saved filter with a name-based id:
+`cove-rec-<name>` (for example `cove-rec-niche`) and `cove-group-<name>` (for example `cove-group-watch-history`).
+They appear in the client's saved-filter list and can be put on the home screen through `front_page` in
+`config.yml`. A row your Cove does not have simply stays empty.
 
 ### What does not
 

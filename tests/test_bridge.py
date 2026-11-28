@@ -78,11 +78,15 @@ def fake_cove(request: httpx.Request) -> httpx.Response:
     page = lambda items: httpx.Response(200, json={"items": items, "totalCount": len(items), "page": 1, "perPage": 25})  # noqa: E731
     body = json.loads(request.content) if request.content else {}
     fake_cove.calls.append((request.method, path, body))
+    if path == "/api/videos/find" and body.get("findFilter", {}).get("q") == "nothing by that name":
+        return page([])
     if path == "/api/videos/find":
         return page([] if body.get("findFilter", {}).get("perPage") == 0 else [VIDEO]) if body.get("findFilter", {}).get("perPage") else httpx.Response(200, json={"items": [], "totalCount": 1})
     if request.method == "POST" and path in ("/api/tags", "/api/performers", "/api/studios", "/api/groups"):
         return httpx.Response(200, json={"/api/tags": TAG, "/api/performers": PERFORMER, "/api/studios": STUDIO, "/api/groups": GROUP}[path])
     routes = {
+        "/api/ext/ai-visual/videos/search": httpx.Response(200, json={"items": [VIDEO], "totalCount": 12, "page": 1, "perPage": 5}),
+        "/api/groups/4/items": httpx.Response(200, json=[{"hostType": "video", "hostId": 7}, {"hostType": "image", "hostId": 3}, {"hostType": "video", "hostId": 7}]),
         "/api/videos/7/play/reset": httpx.Response(200), "/api/videos/7/activity/reset": httpx.Response(200),
         "/api/tags/find": page([TAG]), "/api/performers/find": page([PERFORMER]), "/api/studios/find": page([STUDIO]),
         "/api/groups/find": page([GROUP]), "/api/galleries/find": page([GALLERY]),
@@ -345,7 +349,7 @@ def test_library_wide_markers_come_from_the_index(client, tmp_path):
 
 def test_saved_filters_translate_or_pass_through(client):
     found = {f["id"]: f for f in run(client, "FindSavedFilters", {"mode": "SCENES"})["data"]["findSavedFilters"]}
-    assert set(found) == {"cove-continue", "cove-recommended", "9", "10"}
+    assert set(found) == {"cove-continue", "cove-recommended", "cove-rec-engagement", "cove-group-g", "9", "10"}
     assert found["9"]["find_filter"] == {"q": None, "page": 1, "per_page": 40, "sort": "rating", "direction": "DESC", "__typename": "SavedFindFilterType"}
     assert found["9"]["object_filter"] == {
         "rating100": {"modifier": "GREATER_THAN", "value": {"value": 79}},
@@ -676,3 +680,33 @@ def test_review_fixes(client, tmp_path, monkeypatch):
     before = len(_sent("/api/playback/intervals"))
     run(client, "SceneSaveActivity", {"scene_id": "7", "resume_time": 5.0, "playDuration": 1.0})
     assert len(_sent("/api/playback/intervals")) == before
+
+
+def test_cove_only_extras(client):
+    searches = lambda: [c[2] for c in fake_cove.calls if c[1] == "/api/ext/ai-visual/videos/search"]  # noqa: E731
+    # "~..." asks for search by description outright: ranked by Cove, the count is Cove's
+    body = run(client, "FindScenes", {"filter": {"q": "~a beach at sunset", "per_page": 5, "sort": "date"}})
+    assert "errors" not in body, body
+    assert body["data"]["findScenes"]["scenes"][0]["id"] == "7"
+    assert run(client, "CountScenes", {"filter": {"q": "~a beach at sunset"}})["data"]["findScenes"]["count"] == 12
+    assert {"findFilter": {"q": "a beach at sunset", "page": 1, "perPage": 5}} in searches()
+    # a plain search that finds nothing by text falls back to it; one that finds something does not
+    before = len(searches())
+    assert run(client, "CountScenes", {"filter": {"q": "nothing by that name"}})["data"]["findScenes"]["count"] == 12
+    assert len(searches()) == before + 1
+    run(client, "FindScenes", {"filter": {"q": "T"}})
+    assert len(searches()) == before + 1
+    # not inside another filter, and not when switched off
+    run(client, "CountScenes", {"filter": {"q": "~x"}, "scene_filter": {"organized": True}})
+    assert len(searches()) == before + 1
+
+    # a Cove dynamic group as a row, in the group's own order, each video once
+    row = run(client, "FindSavedFilter", {"id": "cove-group-g"})["data"]["findSavedFilter"]
+    assert row["name"] == "G" and row["object_filter"]["url"]["value"] == "cove:feed/group-4"
+    in_group = {"scene_filter": {"url": {"value": "cove:feed/group-4", "modifier": "EQUALS"}}}
+    assert run(client, "CountScenes", in_group)["data"]["findScenes"]["count"] == 1
+    assert [s["id"] for s in run(client, "FindScenes", in_group)["data"]["findScenes"]["scenes"]] == ["7"]
+    # one row per recommender; a row this Cove does not have is an empty row, not an error
+    assert run(client, "FindSavedFilter", {"id": "cove-rec-engagement"})["data"]["findSavedFilter"]["name"].startswith("Recommended")
+    missing = run(client, "FindSavedFilter", {"id": "cove-group-no-such-group"})
+    assert "errors" not in missing and missing["data"]["findSavedFilter"]["object_filter"]["url"]["value"] == "cove:feed/none"
