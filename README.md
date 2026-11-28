@@ -86,6 +86,19 @@ If your Cove has the AI visual extension, the app's search box can find videos b
 
 Results come best match first.
 
+## Other tools that talk to Stash
+
+The bridge is not only for the TV app. Anything that can use a Stash server can point at it:
+
+- **Whisparr.** In Whisparr, add a Stash connection with the bridge's address and your key. With `allow_jobs`
+  switched on (below), Whisparr can then tell Cove to scan a new file, identify it, and clean up after a delete.
+- **stasharr** and other browser add-ons that check "do I already have this scene?". List the site they run on
+  under `cors_origins`, for example `https://stashdb.org`.
+- **Scripts and other Stash clients.** Browsing, searching and lookups by StashDB id work. Administration
+  beyond the jobs above does not; see "What it does not do".
+
+Both switches are off unless you turn them on.
+
 ## Settings
 
 Everything works without a settings file. To change things, copy
@@ -96,6 +109,8 @@ useful switches:
 |---|---|---|
 | `track_activity` | `true` | `false`: the TV leaves no trace in Cove (no resume positions, no plays) |
 | `edit_metadata` | `true` | `false`: nothing about a video can be changed from the TV, and nothing created |
+| `allow_jobs` | `false` | `true`: tools may start scan, identify, generate and clean jobs in Cove. Needs `library.scan`, `library.identify`, `library.clean` and `jobs.run` on the Cove token |
+| `cors_origins` | none | web sites whose pages may call the bridge from a browser |
 | `front_page` | built in | the rows on the app's home screen |
 | `menu_items` | all | the entries in the app's side menu |
 
@@ -113,8 +128,8 @@ commented line in `docker-compose.yml`.
 - **Keep it on your home network.** The bridge speaks plain HTTP. To use it from outside, put it behind a VPN or
   an HTTPS reverse proxy.
 - **Treat the key like a password to your library.** Anyone who has it can do whatever the Cove token allows.
-- **What it does not do:** delete or merge things, bulk edits, and Stash's own administration (scanning,
-  scrapers, plugins, settings). Use Cove's web page for those. The matching buttons in the app answer
+- **What it does not do:** delete or merge things, bulk edits, and most of Stash's own administration
+  (scrapers, plugins, settings). Use Cove's web page for those. The matching buttons in the app answer
   "not supported".
 - **After updating Cove**, check the bridge still works: Cove's API can change between versions. If the TV
   suddenly shows errors after a Cove update, see [Troubleshooting](#troubleshooting) and

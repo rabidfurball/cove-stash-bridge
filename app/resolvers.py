@@ -195,16 +195,127 @@ async def stats(ctx, info):
     return mapping.stats(await cove.cached("stats", 120, lambda: cove.get("/api/system/stats"), stale_ok=True))
 
 
+_JOB_STATUS = {"pending": "READY", "queued": "READY", "running": "RUNNING", "completed": "FINISHED", "succeeded": "FINISHED",
+               "failed": "FAILED", "cancelled": "CANCELLED", "canceled": "CANCELLED", "cancelling": "STOPPING"}
+
+
+def _job(j: dict) -> dict:
+    """A Cove job as a Stash job."""
+    status = _JOB_STATUS.get(str(j.get("status") or "").lower(), "RUNNING" if not j.get("completedAt") else "FINISHED")
+    progress = j.get("progress")
+    return {"__typename": "Job", "id": str(j.get("id")), "status": status, "subTasks": [j["subTask"]] if j.get("subTask") else [],
+            "description": j.get("description") or j.get("type") or "", "progress": (float(progress) / 100 if progress and progress > 1 else progress),
+            "startTime": mapping.clean_time(j["startedAt"]) if j.get("startedAt") else None,
+            "endTime": mapping.clean_time(j["completedAt"]) if j.get("completedAt") else None,
+            "addTime": mapping.clean_time(j.get("createdAt") or j.get("startedAt")), "error": j.get("error")}
+
+
 @query.field("jobQueue")
 @resolver
 async def job_queue(ctx, info):
-    return []
+    return [_job(j) for j in await ctx["cove"].get_or_none("/api/jobs") or []]
 
 
 @query.field("findJob")
 @resolver
 async def find_job(ctx, info, input=None):
+    cove: Cove = ctx["cove"]
+    wanted = str((input or {}).get("id") or "")
+    for j in await cove.get_or_none("/api/jobs") or []:
+        if str(j.get("id")) == wanted:
+            return _job(j)
+    history = await cove.get_or_none("/api/jobs/history", page=1, perPage=50) or []
+    for j in (history.get("items") if isinstance(history, dict) else history) or []:
+        if str(j.get("id")) == wanted:
+            return _job(j)
     return None
+
+
+def _jobs_allowed(ctx) -> None:
+    if not ctx["cfg"].get("allow_jobs"):
+        raise filters.Unsupported("starting jobs in Cove (allow_jobs is off in the bridge config)")
+
+
+def _job_id(res) -> str:
+    return str((res or {}).get("jobId") or "")
+
+
+@mutation.field("metadataScan")
+@resolver
+async def metadata_scan(ctx, info, input):
+    _jobs_allowed(ctx)
+    return _job_id(await ctx["cove"].send("POST", "/api/metadata/scan", {
+        "paths": input.get("paths") or None, "rescan": bool(input.get("rescan")),
+        "scanGenerateCovers": bool(input.get("scanGenerateCovers")), "scanGeneratePreviews": bool(input.get("scanGeneratePreviews")),
+        "scanGenerateSprites": bool(input.get("scanGenerateSprites")), "scanGeneratePhashes": bool(input.get("scanGeneratePhashes")),
+        "scanGenerateThumbnails": bool(input.get("scanGenerateThumbnails")), "scanGenerateImagePhashes": bool(input.get("scanGenerateImagePhashes"))}))
+
+
+@mutation.field("metadataClean")
+@resolver
+async def metadata_clean(ctx, info, input):
+    _jobs_allowed(ctx)
+    paths = [p for p in input.get("paths") or [] if p]
+    if not paths:
+        raise filters.Unsupported("cleaning the whole library through the bridge (give paths, or use Cove's own page)")
+    return _job_id(await ctx["cove"].send("POST", "/api/metadata/clean", {"paths": paths, "dryRun": bool(input.get("dryRun"))}))
+
+
+@mutation.field("metadataGenerate")
+@resolver
+async def metadata_generate(ctx, info, input):
+    _jobs_allowed(ctx)
+    return _job_id(await ctx["cove"].send("POST", "/api/metadata/generate", {
+        "thumbnails": bool(input.get("covers")), "previews": bool(input.get("previews")), "sprites": bool(input.get("sprites")),
+        "phashes": bool(input.get("phashes")), "imageThumbnails": bool(input.get("imageThumbnails")),
+        "imagePhashes": bool(input.get("imagePhashes")), "overwrite": bool(input.get("overwrite")),
+        "videoIds": _ids(input.get("sceneIDs")) or None}))
+
+
+async def _videos_under(cove: Cove, paths: list[str]) -> list[int]:
+    found: list[int] = []
+    for path in paths[:50]:
+        res = await cove.post("/api/videos/find-ids", {"objectFilter": {"pathCriterion": {"value": path, "modifier": "includes"}}})
+        found += [int(i) for i in res.get("ids") or []]
+    return list(dict.fromkeys(found))
+
+
+@mutation.field("metadataIdentify")
+@resolver
+async def metadata_identify(ctx, info, input):
+    """Cove identifies videos, not paths. A tool that sends "scan this path, then identify it" in one request
+    (Whisparr does) names files Cove has not read yet: so with paths, the bridge waits for Cove's running scan
+    to finish, then asks Cove to identify whatever is under those paths."""
+    _jobs_allowed(ctx)
+    cove: Cove = ctx["cove"]
+    ids = _ids(input.get("sceneIDs"))
+    paths = [p for p in input.get("paths") or [] if p]
+    if ids:
+        return _job_id(await ctx["cove"].send("POST", "/api/metadata/identify", {"videoIds": ids}))
+    if not paths:
+        raise filters.Unsupported("identifying the whole library through the bridge (give scene ids or paths)")
+
+    async def later():
+        try:
+            for _ in range(360):   # up to an hour for the scan that was queued just before
+                await asyncio.sleep(10)
+                running = await cove.get_or_none("/api/jobs") or []
+                if not any("scan" in str(j.get("type") or j.get("description") or "").lower() for j in running):
+                    break
+            found = await _videos_under(cove, paths)
+            if found:
+                await cove.send("POST", "/api/metadata/identify", {"videoIds": found})
+            log.info("identify after scan: %d videos under %d path(s)", len(found), len(paths))
+        except Exception as e:  # noqa: BLE001
+            log.warning("identify after scan failed: %s", e)
+
+    task = asyncio.create_task(later())
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return "identify-after-scan"
+
+
+_background: set = set()
 
 
 # ---- scenes -------------------------------------------------------------------------------------

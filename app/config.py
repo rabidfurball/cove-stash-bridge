@@ -67,6 +67,13 @@ DEFAULTS: dict = {
     "default_filters": {},
     # Cove groups of kind "dynamic" (Continue Watching, ...) are hidden by default.
     "show_dynamic_groups": False,
+    # May clients start jobs in Cove (scan, clean, identify, generate)? Tools such as Whisparr ask for this through
+    # their "Stash" connection. Off by default; needs library.scan / library.clean / library.identify / jobs.run
+    # on the Cove token. A clean without paths (the whole library) is always refused.
+    "allow_jobs": False,
+    # Web pages allowed to call the bridge from a browser (CORS), for add-ons that run on another site, such as
+    # stasharr on https://stashdb.org. Empty = none.
+    "cors_origins": [],
     # Search by description (needs Cove's AI visual extension). A search starting with this text asks for it
     # outright ("~a beach at sunset"); "" switches that off.
     "visual_search_prefix": "~",

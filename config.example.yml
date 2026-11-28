@@ -16,3 +16,7 @@ edit_metadata: true
 # Search by description (needs Cove's AI visual extension)
 visual_search_prefix: "~"       # "~a beach at sunset" searches by what videos show; "" switches this off
 visual_search_fallback: true    # a plain search that finds nothing by text is answered by description
+
+# Other tools
+allow_jobs: false               # true: Whisparr and others may start scan / identify / generate / clean jobs in Cove
+cors_origins: []                # sites whose pages may call the bridge from a browser, e.g. ["https://stashdb.org"]

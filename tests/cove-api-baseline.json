@@ -600,6 +600,42 @@
     "urls[]": "string"
    }
   },
+  "GET /api/jobs": {
+   "params": {},
+   "request": {},
+   "response": {
+    "[]": "object",
+    "[].description": "string",
+    "[].id": "string",
+    "[].name": "string"
+   }
+  },
+  "GET /api/jobs/history": {
+   "params": {},
+   "request": {},
+   "response": {
+    "[]": "object",
+    "[].canRetry": "boolean",
+    "[].completedAt": "string:date-time",
+    "[].description": "string",
+    "[].error": "string",
+    "[].etaSeconds": "number:double",
+    "[].id": "string",
+    "[].progress": "number:double",
+    "[].resultUrl": "string",
+    "[].startedAt": "string:date-time",
+    "[].status": "enum",
+    "[].subTask": "string",
+    "[].summary": "string",
+    "[].type": "string",
+    "[].unitsCompleted": "integer:int32",
+    "[].unitsFailed": "integer:int32",
+    "[].unitsSkipped": "integer:int32",
+    "[].unitsSucceeded": "integer:int32",
+    "[].unitsTotal": "integer:int32",
+    "[].updatedAt": "string:date-time"
+   }
+  },
   "GET /api/performers": {
    "params": {
     "direction": "string",
@@ -2552,6 +2588,78 @@
   "POST /api/images/{}/like/reset": {
    "params": {},
    "request": {},
+   "response": {}
+  },
+  "POST /api/metadata/clean": {
+   "params": {},
+   "request": {
+    "dryRun": "boolean",
+    "paths[]": "string"
+   },
+   "response": {}
+  },
+  "POST /api/metadata/generate": {
+   "params": {},
+   "request": {
+    "audioIds[]": "integer:int32",
+    "audioPhashes": "boolean",
+    "galleryThumbnails": "boolean",
+    "imageIds[]": "integer:int32",
+    "imagePhashes": "boolean",
+    "imageThumbnails": "boolean",
+    "md5": "boolean",
+    "overwrite": "boolean",
+    "paths[]": "string",
+    "phashes": "boolean",
+    "previews": "boolean",
+    "segmentCoverKinds[]": "string",
+    "segmentCovers": "boolean",
+    "sprites": "boolean",
+    "textIds[]": "integer:int32",
+    "textPhashes": "boolean",
+    "thumbnails": "boolean",
+    "videoIds[]": "integer:int32",
+    "vrStereo": "boolean"
+   },
+   "response": {}
+  },
+  "POST /api/metadata/identify": {
+   "params": {},
+   "request": {
+    "createPerformers": "boolean",
+    "createStudios": "boolean",
+    "createTags": "boolean",
+    "fieldStrategies": "object",
+    "markOrganized": "boolean",
+    "performerGenders[]": "string",
+    "setCoverImage": "boolean",
+    "setPerformers": "boolean",
+    "setStudio": "boolean",
+    "setTags": "boolean",
+    "skipMultipleMatches": "boolean",
+    "skipSingleNamePerformers": "boolean",
+    "sources[]": "string",
+    "videoIds[]": "integer:int32"
+   },
+   "response": {}
+  },
+  "POST /api/metadata/scan": {
+   "params": {},
+   "request": {
+    "paths[]": "string",
+    "rescan": "boolean",
+    "scanGenerateAudioPhashes": "boolean",
+    "scanGenerateCovers": "boolean",
+    "scanGenerateImagePhashes": "boolean",
+    "scanGenerateMd5": "boolean",
+    "scanGeneratePhashes": "boolean",
+    "scanGeneratePreviews": "boolean",
+    "scanGenerateSprites": "boolean",
+    "scanGenerateTextPhashes": "boolean",
+    "scanGenerateThumbnails": "boolean",
+    "scanGenerateVrStereo": "boolean",
+    "scanGenerators": "boolean"
+   },
    "response": {}
   },
   "POST /api/performers": {

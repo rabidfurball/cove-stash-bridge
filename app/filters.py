@@ -155,6 +155,20 @@ def _gender(c: dict) -> dict:
     return {"value": (value or "").replace("_", " ").title(), "modifier": _mod(c)}
 
 
+def _remote_id(c: dict) -> dict:
+    """Stash's stash-box id criterion -> Cove's remote-id criteria (endpoint and id are separate there)."""
+    modifier = c.get("modifier") or "EQUALS"
+    wanted = [i for i in ([c.get("stash_id")] + list(c.get("stash_ids") or [])) if i]
+    if modifier in ("IS_NULL", "NOT_NULL"):
+        return {"remoteIdCriterion": {"value": c.get("endpoint") or "", "modifier": MODIFIER[modifier]}}
+    if modifier not in ("EQUALS", "NOT_EQUALS", "INCLUDES", "EXCLUDES") or len(wanted) != 1:
+        raise Unsupported("a stash id filter other than one id that equals / does not equal")
+    out = {"remoteIdValueCriterion": {"value": wanted[0], "modifier": "equals" if modifier in ("EQUALS", "INCLUDES") else "notEquals"}}
+    if c.get("endpoint"):
+        out["remoteIdCriterion"] = {"value": c["endpoint"], "modifier": "equals"}
+    return out
+
+
 KINDS = {
     "int": _int, "str": _str, "date": _date, "multi": _multi, "bool": _bool,
     "resolution": _resolution, "orientation": _orientation, "gender": _gender,
@@ -287,6 +301,8 @@ def leaf(kind: str, f: dict) -> tuple[dict, list[dict]]:
                 raise Unsupported(f"is_missing '{value}'")
             cove_key, criterion = _MISSING[value]
             out[cove_key] = criterion
+        elif key in ("stash_id_endpoint", "stash_ids_endpoint") and kind in ("scenes", "performers", "studios"):
+            out.update(_remote_id(value))
         elif key in table:
             cove_key, crit_kind = table[key]
             out[cove_key] = KINDS[crit_kind](value)

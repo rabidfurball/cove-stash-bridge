@@ -36,14 +36,13 @@ Things the Android TV app requires, learned from its source and from testing:
 
 ## Coverage
 
-73 of the 211 root operations in Stash's schema.
+77 of the 211 root operations in Stash's schema.
 
 Queries (42): `allGalleries`, `allImages`, `allMovies`, `allPerformers`, `allSceneMarkers`, `allScenes`, `allStudios`, `allTags`, `configuration`, `findGalleries`, `findGallery`, `findGroup`, `findGroups`, `findImage`, `findImages`, `findJob`, `findMovie`, `findMovies`, `findPerformer`, `findPerformers`, `findSavedFilter`, `findSavedFilters`, `findScene`, `findSceneByHash`, `findSceneMarkers`, `findScenes`, `findScenesByPathRegex`, `findStudio`, `findStudios`, `findTag`, `findTags`, `jobQueue`, `latestversion`, `markerStrings`, `markerWall`, `plugins`, `sceneMarkerTags`, `sceneStreams`, `sceneWall`, `stats`, `systemStatus`, `version`
 
-Mutations (31): `destroySavedFilter`, `galleryUpdate`, `groupCreate`, `groupUpdate`, `imageDecrementO`, `imageIncrementO`, `imageResetO`, `imageUpdate`, `performerCreate`, `performerUpdate`, `saveFilter`, `sceneAddO`, `sceneAddPlay`, `sceneDecrementO`, `sceneDeleteO`, `sceneDeletePlay`, `sceneIncrementO`, `sceneIncrementPlayCount`, `sceneMarkerCreate`, `sceneMarkerDestroy`, `sceneMarkerUpdate`, `sceneMarkersDestroy`, `sceneResetActivity`, `sceneResetO`, `sceneResetPlayCount`, `sceneSaveActivity`, `sceneUpdate`, `studioCreate`, `studioUpdate`, `tagCreate`, `tagUpdate`
+Mutations (35): `destroySavedFilter`, `galleryUpdate`, `groupCreate`, `groupUpdate`, `imageDecrementO`, `imageIncrementO`, `imageResetO`, `imageUpdate`, `metadataClean`, `metadataGenerate`, `metadataIdentify`, `metadataScan`, `performerCreate`, `performerUpdate`, `saveFilter`, `sceneAddO`, `sceneAddPlay`, `sceneDecrementO`, `sceneDeleteO`, `sceneDeletePlay`, `sceneIncrementO`, `sceneIncrementPlayCount`, `sceneMarkerCreate`, `sceneMarkerDestroy`, `sceneMarkerUpdate`, `sceneMarkersDestroy`, `sceneResetActivity`, `sceneResetO`, `sceneResetPlayCount`, `sceneSaveActivity`, `sceneUpdate`, `studioCreate`, `studioUpdate`, `tagCreate`, `tagUpdate`
 
-Deliberately refused: deleting or merging library items, bulk updates, file operations, scan / generate / clean,
-scrapers, plugins, packages, DLNA, configuration changes, username/password login, subscriptions. A few filters
+Deliberately refused: deleting or merging library items, bulk updates, file operations, scrapers, plugins, packages, DLNA, configuration changes, username/password login, subscriptions. A few filters
 have no Cove equivalent (frame-rate and bit-rate buckets, interactive, phash distance) and answer with an error
 instead of a wrong list. `allSceneMarkers` is refused in favour of the paged `findSceneMarkers`.
 
@@ -72,11 +71,23 @@ Environment variables:
 
 `config.yml` keys and their defaults are in `app/config.py` (`DEFAULTS`): `front_page`, `menu_items`,
 `track_activity`, `edit_metadata`, `minimum_play_percent`, `always_start_from_beginning`, `rating_system`,
-`default_filters`, `show_dynamic_groups`, `visual_search_prefix`, `visual_search_fallback`.
+`default_filters`, `show_dynamic_groups`, `visual_search_prefix`, `visual_search_fallback`, `allow_jobs`, `cors_origins`.
 
 Health endpoints: `/livez` answers 200 whenever the bridge runs (use it for container health checks);
 `/healthz` answers 200 only while Cove is reachable, and with the key adds Cove's version, whether that version
 was tested, and marker index counts.
+
+## Other tools
+
+- **Whisparr** (Connect → Stash): its connection test is `systemStatus`; after an import it sends `metadataScan`
+  with the file's path, optionally followed in the same request by `metadataIdentify`; after a delete it sends
+  `metadataClean`. These map to Cove's `POST /api/metadata/scan`, `/identify` and `/clean` and need
+  `allow_jobs: true`. Cove identifies videos, not paths, so an identify with paths waits for the running scan to
+  finish and then identifies what is under those paths. A clean without paths is always refused.
+- **stasharr** (a browser add-on on StashDB pages): asks `findScenes(scene_filter: {stash_id_endpoint: ...})`.
+  That maps to Cove's remote-id filter. Because it runs in a browser on another site, its origin must be listed
+  in `cors_origins`.
+- `jobQueue` and `findJob` answer from Cove's job list.
 
 ## Security model
 

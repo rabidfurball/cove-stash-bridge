@@ -87,6 +87,9 @@ def fake_cove(request: httpx.Request) -> httpx.Response:
     routes = {
         "/api/ext/ai-visual/videos/search": httpx.Response(200, json={"items": [VIDEO], "totalCount": 12, "page": 1, "perPage": 5}),
         "/api/groups/4/items": httpx.Response(200, json=[{"hostType": "video", "hostId": 7}, {"hostType": "image", "hostId": 3}, {"hostType": "video", "hostId": 7}]),
+        "/api/jobs": httpx.Response(200, json=[{"id": "j1", "type": "scan", "status": "running", "description": "Scanning", "progress": 0.5, "startedAt": "2025-01-15T10:00:00Z"}]),
+        "/api/metadata/scan": httpx.Response(200, json={"jobId": "j1"}), "/api/metadata/clean": httpx.Response(200, json={"jobId": "j2"}),
+        "/api/metadata/generate": httpx.Response(200, json={"jobId": "j3"}), "/api/metadata/identify": httpx.Response(200, json={"jobId": "j4"}),
         "/api/videos/7/play/reset": httpx.Response(200), "/api/videos/7/activity/reset": httpx.Response(200),
         "/api/tags/find": page([TAG]), "/api/performers/find": page([PERFORMER]), "/api/studios/find": page([STUDIO]),
         "/api/groups/find": page([GROUP]), "/api/galleries/find": page([GALLERY]),
@@ -192,7 +195,7 @@ def test_count_query_does_not_fetch_items(client):
 
 def test_unsupported_things_fail_cleanly(client):
     body = run(client, "MetadataScan", {"input": {}})
-    assert "not supported" in body["errors"][0]["message"]
+    assert "allow_jobs is off" in body["errors"][0]["message"]   # starting jobs is off unless switched on
     body = run(client, "SceneUpdate", {"input": {"id": "7", "cover_image": "data:image/png;base64,AAAA"}})
     assert "cover_image" in body["errors"][0]["message"]
     body = run(client, "CountScenes", {"scene_filter": {"interactive": True}})
@@ -710,3 +713,43 @@ def test_cove_only_extras(client):
     assert run(client, "FindSavedFilter", {"id": "cove-rec-engagement"})["data"]["findSavedFilter"]["name"].startswith("Recommended")
     missing = run(client, "FindSavedFilter", {"id": "cove-group-no-such-group"})
     assert "errors" not in missing and missing["data"]["findSavedFilter"]["object_filter"]["url"]["value"] == "cove:feed/none"
+
+
+def test_other_tools(client, monkeypatch):
+    # stasharr asks "do I have the scene with this StashDB id?"
+    body = query(client, '{ findScenes(scene_filter: {stash_id_endpoint: {stash_id: "abc-1", endpoint: "https://stashdb.org/graphql", modifier: EQUALS}}) { scenes { id } } }')
+    assert "errors" not in body, body
+    sent = [c[2] for c in fake_cove.calls if c[1] == "/api/videos/find"][-1]["objectFilter"]
+    assert sent == {"remoteIdValueCriterion": {"value": "abc-1", "modifier": "equals"},
+                    "remoteIdCriterion": {"value": "https://stashdb.org/graphql", "modifier": "equals"}}
+    assert "errors" not in query(client, '{ findPerformers(performer_filter: {stash_id_endpoint: {stash_id: "p-1", modifier: EQUALS}}) { count } }')
+
+    # Whisparr's connection: test, then scan (+identify) after an import, clean after a delete. Off unless allowed.
+    assert "errors" not in query(client, "{ systemStatus { databaseSchema databasePath configPath appSchema status } }")
+    scan = 'mutation { metadataScan(input: {paths: ["/data/new"], scanGenerateCovers: true}) }'
+    assert "allow_jobs is off" in query(client, scan)["errors"][0]["message"] and not _sent("/api/metadata/scan")
+    monkeypatch.setitem(client.app.state.cfg, "allow_jobs", True)
+    assert query(client, scan)["data"]["metadataScan"] == "j1"
+    assert _sent("/api/metadata/scan")[-1]["paths"] == ["/data/new"] and _sent("/api/metadata/scan")[-1]["scanGenerateCovers"] is True
+    assert query(client, 'mutation { metadataClean(input: {paths: ["/data/old"], dryRun: false}) }')["data"]["metadataClean"] == "j2"
+    assert _sent("/api/metadata/clean")[-1] == {"paths": ["/data/old"], "dryRun": False}
+    # never the whole library
+    assert "whole library" in query(client, "mutation { metadataClean(input: {dryRun: false}) }")["errors"][0]["message"]
+    assert query(client, "mutation { metadataGenerate(input: {sprites: true, sceneIDs: [7]}) }")["data"]["metadataGenerate"] == "j3"
+    assert _sent("/api/metadata/generate")[-1]["videoIds"] == [7] and _sent("/api/metadata/generate")[-1]["sprites"] is True
+    assert query(client, "mutation { metadataIdentify(input: {sources: [], sceneIDs: [7]}) }")["data"]["metadataIdentify"] == "j4"
+    # the job list comes from Cove
+    jobs = query(client, "{ jobQueue { id status description progress } findJob(input: {id: \"j1\"}) { id status } }")["data"]
+    assert jobs["jobQueue"] == [{"id": "j1", "status": "RUNNING", "description": "Scanning", "progress": 0.5}] and jobs["findJob"]["id"] == "j1"
+
+
+def test_browser_access_is_only_for_listed_sites(monkeypatch):
+    preflight = {"Origin": "https://stashdb.org", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "apikey,content-type"}
+    with TestClient(main.create_app()) as plain:
+        assert "access-control-allow-origin" not in plain.options("/graphql", headers=preflight).headers
+    monkeypatch.setattr(main.config, "load", lambda: {**main.config.DEFAULTS, "cors_origins": ["https://stashdb.org"]})
+    with TestClient(main.create_app()) as allowed:
+        ok = allowed.options("/graphql", headers=preflight)
+        assert ok.status_code == 200 and ok.headers["access-control-allow-origin"] == "https://stashdb.org"
+        other = allowed.options("/graphql", headers={**preflight, "Origin": "https://example.org"})
+        assert "access-control-allow-origin" not in other.headers

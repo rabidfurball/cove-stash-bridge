@@ -15,6 +15,7 @@ from ariadne import format_error as ariadne_format_error
 from ariadne.asgi import GraphQL
 from ariadne.asgi.handlers import GraphQLHTTPHandler
 from starlette.applications import Starlette
+from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -224,6 +225,11 @@ def create_app() -> Starlette:
         lifespan=lifespan,
     )
     app.add_middleware(KeyGate)
+    origins = [o for o in (config.load().get("cors_origins") or []) if isinstance(o, str) and o.startswith("http")]
+    if origins:   # added last = outermost: the browser's preflight (which carries no key) is answered here
+        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "OPTIONS"],
+                           allow_headers=["ApiKey", "Content-Type"], max_age=600)
+        log.info("browser access allowed from: %s", ", ".join(origins))
     return app
 
 
