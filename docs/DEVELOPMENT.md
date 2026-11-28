@@ -3,6 +3,10 @@
 For people who want to change the bridge, check it against a new Cove version, or understand what it does
 under the hood. End users only need the [README](../README.md).
 
+> **Scope.** The bridge is a stopgap for existing Stash clients. If you are writing something new for Cove, use
+> Cove's API directly: the bridge can only express what Stash's API can, and it depends on Cove internals that may
+> change. Please do not treat it as an integration layer for new Cove tools.
+
 ## How it works
 
 ```
