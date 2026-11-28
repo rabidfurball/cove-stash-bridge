@@ -1,177 +1,153 @@
 # cove-stash-bridge
 
-Use apps written for [Stash](https://github.com/stashapp/stash) with a [Cove](https://github.com/yourcove/cove)
+Use apps made for [Stash](https://github.com/stashapp/stash) with a [Cove](https://github.com/yourcove/cove)
 media server.
 
-Cove has a REST API. Many media clients, most usefully the Android TV app
-[StashAppAndroidTV](https://github.com/damontecres/StashAppAndroidTV), speak Stash's GraphQL API. This
-bridge sits between the two: it answers the Stash GraphQL operations a client sends, translates each one
-to Cove's REST API, and passes video, pictures and subtitles through. The client is used unmodified; you
-add the bridge as a "Stash server" in its settings.
+Cove has no TV app of its own yet. This bridge lets you use the Android TV app
+[StashAppAndroidTV](https://github.com/damontecres/StashAppAndroidTV) (and other Stash clients) with Cove: you
+run the bridge next to Cove, then add it in the app as if it were a Stash server. The app is used as it is;
+nothing is installed on the TV beyond the app itself.
 
-It is an independent project, not affiliated with Cove or Stash.
+Independent project, not affiliated with Cove or Stash. Tested with Cove 1.8.0 and StashAppAndroidTV 0.9.1 on
+an Nvidia Shield and a Sony Android TV.
 
-## Status
+## What you get on the TV
 
-- Built and tested against **Cove 1.8.0** and **StashAppAndroidTV 0.9.1**, on an Nvidia Shield and a Sony
-  Android TV. Cove's REST API has no version promise, so check after a Cove update (see below).
-- **73 of the 211** root operations in Stash's schema are implemented (42 queries, 31 mutations): everything the TV app needs to browse,
-  filter, play and track playback, plus a set other clients and scripts commonly use. The rest answer with a
-  clear `not supported by the Cove TV bridge` error.
-- Written for a home library of videos and pictures of any kind: family videos, recorded talks, courses,
-  concerts.
-
-### What works
-
-| Area | Details |
-|---|---|
-| Browsing | videos ("scenes"), people ("performers"), studios, tags, groups, galleries, images, with Stash's filters and sorts mapped to Cove's |
-| Playback | direct play with seeking, HLS and MP4 transcodes from Cove, scrub thumbnails, subtitles (SRT is converted to WebVTT) |
-| Play tracking | resume position, play count, like counter (Stash's `o_counter`), star ratings, favourites; written to Cove for the user the token belongs to |
-| Markers | Cove's AI segments merged into chapter-like markers, browsable across the library; markers made by hand can be created, changed and deleted |
-| Saved filters | Cove's saved filters appear in the app; filters can be saved from the app |
-| Cove-only extras | rows for "Continue watching", Cove's recommendations (one combined, or one per recommender) and Cove's dynamic groups such as Watch History; "more like this" on a video's page (by picture, else by sound); search by description (see below) |
-| Editing | a video's title, details, date, studio, people, groups and tags; creating tags, people, studios and groups (can be switched off) |
-
-### Search by description
-
-With Cove's AI visual extension, the search box of a client can find videos by what they show:
-
-- `~a beach at sunset` (a search starting with `~`) asks for it outright;
-- a plain search that finds nothing by title or text falls back to it automatically.
-
-Results come best match first; the sort order chosen in the client is ignored for these. Both behaviours can be
-changed in `config.yml` (`visual_search_prefix`, `visual_search_fallback`).
-
-### Home rows from Cove
-
-Every Cove recommender and every Cove dynamic group is offered as a saved filter with a name-based id:
-`cove-rec-<name>` (for example `cove-rec-niche`) and `cove-group-<name>` (for example `cove-group-watch-history`).
-They appear in the client's saved-filter list and can be put on the home screen through `front_page` in
-`config.yml`. A row your Cove does not have simply stays empty.
-
-### What does not
-
-- Deleting or merging library items (videos, people, tags, studios, groups, files), bulk updates, file
-  operations. The only things a client can delete are markers made by hand, saved filters, and its own plays,
-  likes and ratings.
-- Stash's own machinery: scrapers, plugins, packages, DLNA, configuration changes, the job queue,
-  username/password login. Use Cove's web UI for administration.
-- Subscriptions (live job progress).
-- A few filters without a Cove equivalent (for example frame rate and bit rate buckets). They return an error
-  instead of a wrong list.
+- **Browse** your videos, people, studios, tags, groups, galleries and images, with the app's filters and sorting.
+- **Play** with seeking, scrub thumbnails and subtitles. Files the TV cannot play directly are converted by Cove.
+- **Pick up where you left off**: resume position, play counts, star ratings and favourites are saved in Cove.
+- **Markers**: Cove's AI segments appear as chapter-like markers you can browse across the whole library, each
+  with a picture. You can add your own markers from the TV.
+- **Cove's extras**: home rows for "Continue watching", Watch History and Cove's recommendations; "more like
+  this" on a video's page; Cove's saved filters; and search by description (below).
+- **Edit from the couch** (optional): change a video's title, date, studio, people and tags.
 
 ## Install
 
-You need a running Cove, a Cove API token (Cove → Settings → API tokens; permissions below) and a key of your
-own choosing that clients will send as their "API key".
+You need:
+
+1. A running Cove server.
+2. A Cove API token: in Cove, Settings → API tokens. Which permissions to give it is listed
+   [below](#cove-token-permissions).
+3. A key of your own choosing (any password-like text). The TV app will ask for it as its "API key".
 
 ```bash
 mkdir cove-stash-bridge && cd cove-stash-bridge
 curl -fsSLO https://raw.githubusercontent.com/rabidfurball/cove-stash-bridge/main/docker-compose.yml
 curl -fsSL -o .env https://raw.githubusercontent.com/rabidfurball/cove-stash-bridge/main/.env.example
-# edit .env: COVE_URL, COVE_TV_PAT, COVE_TV_KEY
+```
+
+Open `.env` and fill in the three values:
+
+| Setting | What to put |
+|---|---|
+| `COVE_URL` | Cove's address as the bridge can reach it, for example `http://cove-host:5073` (use the name or address of the machine Cove runs on) |
+| `COVE_TV_PAT` | the Cove API token |
+| `COVE_TV_KEY` | the key you chose |
+
+Then start it and check it:
+
+```bash
 docker compose up -d
-curl http://localhost:9997/healthz        # {"status":"ok",...} once Cove answers
+curl http://localhost:9997/healthz        # {"status":"ok",...} once it can reach Cove
 ```
 
-Then, in the client (for example StashAppAndroidTV: Settings → Manage servers → Add server): URL
-`http://<host>:9997`, API key = your `COVE_TV_KEY`. Your existing Stash server entry, if any, stays.
+The image is `ghcr.io/rabidfurball/cove-stash-bridge` and runs on ordinary PCs and on ARM machines such as a
+Raspberry Pi.
 
-- Images: `ghcr.io/rabidfurball/cove-stash-bridge`, tags `latest` and each version (`0.9.2`), for x86-64 and ARM64.
-- Update: `docker compose pull && docker compose up -d`. After updating **Cove**, see "After a Cove update".
-- Build it yourself instead: clone this repository and use `build: .` in the compose file.
-- The bridge must be able to reach Cove at `COVE_URL`. If Cove runs in Docker on the same host, put both on one
-  Docker network and use Cove's service name, or use the host's LAN address.
+## Connect the TV app
 
-### Cove token permissions
+In StashAppAndroidTV: Settings → Manage servers → Add server.
 
-Read access to the library, plus:
+- **URL:** `http://<the bridge's address>:9997`
+- **API key:** your `COVE_TV_KEY`
 
-| For | Permissions |
+If you already use the app with a real Stash server, that entry stays, and you can switch between the two.
+
+## Cove token permissions
+
+Give the token read access to your library, plus what you want the TV to be able to do:
+
+| To allow | Add these permissions |
 |---|---|
-| Saving filters from a client | `savedfilters.write` |
-| Hand-made markers | `segments.write`, `segments.delete` |
-| Editing and creating (optional) | `videos.write`, `tags.write`, `performers.write`, `studios.write`, `groups.write` |
+| Saving filters from the app | `savedfilters.write` |
+| Adding, changing and removing your own markers | `segments.write`, `segments.delete` |
+| Editing videos and creating tags, people, studios and groups | `videos.write`, `tags.write`, `performers.write`, `studios.write`, `groups.write` |
 
-Apart from `segments.delete` (hand-made markers) give it no delete permissions: the bridge never deletes
-library items. Play tracking is recorded for the user who owns the token.
+Leave out the other delete permissions: the bridge never deletes videos, people, tags, studios or files. Plays
+and ratings are saved for the Cove user the token belongs to.
 
-### Settings
+## Search by description
 
-Environment:
+If your Cove has the AI visual extension, the app's search box can find videos by what they show:
 
-| Variable | Meaning |
-|---|---|
-| `COVE_URL` | address of Cove as the bridge reaches it, e.g. `http://cove:5073` |
-| `COVE_TV_PAT` | the Cove API token (never sent to clients) |
-| `COVE_TV_KEY` | the key clients must present; requests without it are refused |
-| `BRIDGE_CONFIG` | optional YAML file, default `/config/config.yml` (see `config.example.yml`) |
-| `BRIDGE_CACHE` | folder for cached pictures and the marker index, default `/cache` |
-| `BRIDGE_MEDIA` | the library, mounted read-only at the same path Cove uses; only needed for sharper marker pictures |
-| `BRIDGE_RULES` | optional folder with per-tag marker rules (see `app/markers.py`) |
+- `~a beach at sunset` (start the search with `~`) searches by description.
+- A normal search that finds nothing by title or text falls back to it by itself.
 
-Less common: `BRIDGE_CACHE_MAX_MB` (picture cache size, default 4096), `BRIDGE_FRAMES=0` (never cut marker
-pictures with ffmpeg), `BRIDGE_MARKER_INDEX=0` (no library-wide marker index), `BRIDGE_RECORD=<file>` (write each
-operation name and its variables to a file, for debugging a client; never the key), `LOG_LEVEL`.
+Results come best match first.
 
-`config.yml` sets the home rows, the menu, and two switches:
+## Settings
 
-- `track_activity: false`: clients are told not to report playback, and the bridge writes no resume positions
-  or plays even if one does.
-- `edit_metadata: false`: clients cannot change a video's metadata or create tags, people, studios and groups.
-  Ratings, favourites, saved filters and hand-made markers stay allowed; to block those too, leave the
-  matching permission off the Cove token.
+Everything works without a settings file. To change things, copy
+[`config.example.yml`](config.example.yml) to `config/config.yml` next to the compose file and restart. The most
+useful switches:
 
-Health: `/livez` answers 200 whenever the bridge runs (use it for container health checks). `/healthz` answers
-200 only while Cove is reachable; with the key it also reports versions and the marker index.
+| Setting | Default | Meaning |
+|---|---|---|
+| `track_activity` | `true` | `false`: the TV leaves no trace in Cove (no resume positions, no plays) |
+| `edit_metadata` | `true` | `false`: nothing about a video can be changed from the TV, and nothing created |
+| `front_page` | built in | the rows on the app's home screen |
+| `menu_items` | all | the entries in the app's side menu |
 
-### Security notes
+**Home rows from Cove.** Each Cove recommender and each of Cove's dynamic groups can be a home row. They are
+named `cove-rec-<name>` (for example `cove-rec-niche`) and `cove-group-<name>` (for example
+`cove-group-watch-history`). They all show up in the app's saved-filter list; put the ones you like into
+`front_page`.
 
-- The bridge is meant for a home network or a private overlay network. It serves plain HTTP; put it behind a
-  TLS reverse proxy if it must cross an untrusted network.
-- Every request except `/healthz` needs the key. The Cove token stays on the server.
-- Clients get exactly what the Cove token may do, so scope the token to what you want a TV remote to be able
-  to change.
-- Anyone holding the key is trusted like a household member: there are limits on list sizes, but no query cost
-  limit, so a key holder can make the bridge and Cove work hard. Do not hand the key to people you would not
-  give the Cove login to.
-- The key appears in stream URLs (players that send no headers need it there). The bridge masks it in its own
-  access log; a reverse proxy in front will log it unless told otherwise.
+**Sharper marker pictures.** Cove only has small thumbnails for a point in a video. If you give the bridge
+read-only access to your media folder, at the same path Cove sees it, it cuts proper pictures itself. See the
+commented line in `docker-compose.yml`.
 
-## How it works
+## Good to know
 
-- `app/stash_schema/` is Stash's GraphQL schema (v0.31.1), unchanged, so types and nullability match what
-  clients expect. `app/resolvers.py` implements the operations; `app/mapping.py` and `app/filters.py` translate
-  objects and filters; `app/media.py` proxies media under the bridge's own address, because clients send their
-  key only to the server they were given.
-- Cove verifies its token with bcrypt on every request (about a quarter of a second), so pictures are cached
-  on disk and slow lists are cached in memory.
-- Markers: Cove stores many short AI segments. The bridge merges neighbouring segments of the same tag into
-  markers and keeps a small SQLite index so markers can be listed, filtered and counted across the library.
-  It is rebuilt automatically if deleted.
+- **Keep it on your home network.** The bridge speaks plain HTTP. To use it from outside, put it behind a VPN or
+  an HTTPS reverse proxy.
+- **Treat the key like a password to your library.** Anyone who has it can do whatever the Cove token allows.
+- **What it does not do:** delete or merge things, bulk edits, and Stash's own administration (scanning,
+  scrapers, plugins, settings). Use Cove's web page for those. The matching buttons in the app answer
+  "not supported".
+- **After updating Cove**, check the bridge still works: Cove's API can change between versions. If the TV
+  suddenly shows errors after a Cove update, see [Troubleshooting](#troubleshooting) and
+  [the developer notes](docs/DEVELOPMENT.md#after-a-cove-update).
 
-## After a Cove update
+## Updating
 
 ```bash
-# needs COVE_TV_PAT and COVE_TV_KEY in the environment, or in the .env file of the current folder
-COVE_URL=http://cove-host:5073 BRIDGE_URL=http://bridge-host:9997 python3 tests/cove_upgrade_check.py
+docker compose pull && docker compose up -d
 ```
 
-This compares Cove's API description with the one saved from the tested version, for exactly the operations
-the bridge calls, then runs a read-only smoke test. Exit code 1 means something the bridge uses changed.
+Restart the app on the TV afterwards so it picks up new menu entries and home rows.
 
-## Development
+## Troubleshooting
 
-```bash
-pip install -r requirements.txt pytest
-python -m pytest -q tests/test_bridge.py     # offline: Cove is faked
-```
+| What you see | What to check |
+|---|---|
+| The app says it cannot connect | Open `http://<bridge>:9997/healthz` in a browser. No answer: the bridge is not running or the address is wrong. `cove unreachable`: `COVE_URL` or the Cove token is wrong |
+| "Unauthorized" in the app | The API key in the app is not the same as `COVE_TV_KEY` |
+| Lists load but nothing plays | The TV must be able to reach the bridge's address directly. Check the URL you typed uses an address the TV can reach, not `localhost` |
+| Pictures or rows are out of date | Restart the app on the TV; it keeps its own cache |
+| Marker pictures are tiny | The media folder is not mounted, or not at the same path as in Cove |
+| An action says "not supported" | That operation is not built; see "What it does not do" |
 
-The tests run the TV app's own operation documents (`tests/operations/`) against the bridge. The image build
-runs them too.
+`docker compose logs bridge` shows one line per thing the app asked for, which usually says what went wrong.
+
+## More
+
+- [Developer notes](docs/DEVELOPMENT.md): how it works, every setting, which Stash operations are covered,
+  running the tests, checking a new Cove version.
+- Found a problem or want something added? Open an issue on this repository.
 
 ## License
 
-AGPL-3.0, see `LICENSE`. The schema files in `app/stash_schema/` and the operation documents in
-`tests/operations/` come from the Stash and StashAppAndroidTV projects (both AGPL-3.0) and keep their terms.
+AGPL-3.0, see [LICENSE](LICENSE). The Stash schema files and the app's operation documents included for testing
+come from the Stash and StashAppAndroidTV projects (both AGPL-3.0).
