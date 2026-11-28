@@ -11,19 +11,9 @@ nothing is installed on the TV beyond the app itself.
 Independent project, not affiliated with Cove or Stash. Tested with Cove 1.8.0 and StashAppAndroidTV 0.9.1 on
 an Nvidia Shield and a Sony Android TV.
 
-## Read this first: a stopgap, not the way to build for Cove
-
-This bridge exists to get existing Stash apps working with Cove quickly. It is a temporary measure, and Cove's
-developer has asked that it be described that way:
-
-- **Cove is not Stash.** The bridge translates between two different systems and there is no guarantee it will
-  keep working. A Cove update can break it.
-- **Much of what Cove can do has no place in Stash's API**, so none of that is reachable through the bridge.
-- **Do not build new tools or extensions for Cove on top of the bridge.** You would be limiting what your tool can
-  do and tying it to something more likely to break. Use [Cove's own API](https://github.com/yourcove/cove)
-  directly.
-- **The long-term answer for each app is to talk to Cove natively.** Using the existing Android TV app through
-  the bridge makes sense as a first step; converting that app to Cove's API would be the better next one.
+> **Disclaimer.** This is a stopgap for getting existing Stash apps working with Cove. Cove is not Stash, so it
+> may break with a Cove update and cannot reach Cove-only features. If you are building something new for Cove,
+> use [Cove's own API](https://github.com/yourcove/cove) instead.
 
 ## What you get on the TV
 
