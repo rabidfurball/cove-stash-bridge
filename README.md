@@ -44,18 +44,28 @@ It is an independent project, not affiliated with Cove or Stash.
 - A few filters without a Cove equivalent (for example frame rate and bit rate buckets). They return an error
   instead of a wrong list.
 
-## Run it
+## Install
 
-You need a Cove API token (Cove → Settings → API tokens) and a key of your own choosing that clients will
-send as their "API key".
+You need a running Cove, a Cove API token (Cove → Settings → API tokens; permissions below) and a key of your
+own choosing that clients will send as their "API key".
 
 ```bash
-cp .env.example .env        # set COVE_URL, COVE_TV_PAT and COVE_TV_KEY
-docker compose up -d --build
-curl http://localhost:9997/healthz
+mkdir cove-stash-bridge && cd cove-stash-bridge
+curl -fsSLO https://raw.githubusercontent.com/rabidfurball/cove-stash-bridge/main/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/rabidfurball/cove-stash-bridge/main/.env.example
+# edit .env: COVE_URL, COVE_TV_PAT, COVE_TV_KEY
+docker compose up -d
+curl http://localhost:9997/healthz        # {"status":"ok",...} once Cove answers
 ```
 
-Then, in the client: add a server with the URL `http://<host>:9997` and the key from `COVE_TV_KEY`.
+Then, in the client (for example StashAppAndroidTV: Settings → Manage servers → Add server): URL
+`http://<host>:9997`, API key = your `COVE_TV_KEY`. Your existing Stash server entry, if any, stays.
+
+- Images: `ghcr.io/rabidfurball/cove-stash-bridge`, tags `latest` and each version (`0.9.2`), for x86-64 and ARM64.
+- Update: `docker compose pull && docker compose up -d`. After updating **Cove**, see "After a Cove update".
+- Build it yourself instead: clone this repository and use `build: .` in the compose file.
+- The bridge must be able to reach Cove at `COVE_URL`. If Cove runs in Docker on the same host, put both on one
+  Docker network and use Cove's service name, or use the host's LAN address.
 
 ### Cove token permissions
 

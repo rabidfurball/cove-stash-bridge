@@ -1,17 +1,13 @@
-# Example: the bridge next to a Cove server. Adjust the network so `COVE_URL` reaches your Cove.
+# The bridge next to a Cove server. Copy .env.example to .env first.
 services:
   bridge:
-    build:
-      context: .
-      args:
-        VERSION: "0.9.2"
-    image: cove-stash-bridge:0.9.2
+    image: ghcr.io/rabidfurball/cove-stash-bridge:latest
+    # To build from this folder instead of pulling the image, replace the line above with:  build: .
     restart: unless-stopped
     environment:
       - COVE_URL=${COVE_URL}
       - COVE_TV_PAT=${COVE_TV_PAT}
       - COVE_TV_KEY=${COVE_TV_KEY}
-      - BRIDGE_CONFIG=/config/config.yml
     ports:
       - "9997:9997"
     volumes:
